@@ -105,12 +105,12 @@ func futureMs() int64 { return time.Now().Add(time.Hour).UnixMilli() }
 func pastMs() int64 { return time.Now().Add(-time.Hour).UnixMilli() }
 
 func TestClaudeKeychainServicesSuffixes(t *testing.T) {
-	t.Setenv("HOME", "/Users/example")
+	t.Setenv("HOME", "/home/other")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/custom/dir")
-	got := claudeKeychainServices("/Users/example")
+	got := claudeKeychainServices("/home/other")
 	want := []string{
 		"Claude Code-credentials-7b56fb85",
-		"Claude Code-credentials-402b469b",
+		"Claude Code-credentials-e4a946de",
 		"Claude Code-credentials",
 	}
 	if !slices.Equal(got, want) {
@@ -119,11 +119,11 @@ func TestClaudeKeychainServicesSuffixes(t *testing.T) {
 }
 
 func TestClaudeKeychainServicesWithoutConfigDirUsesHomeSuffix(t *testing.T) {
-	t.Setenv("HOME", "/Users/bsaladin")
+	t.Setenv("HOME", "/home/example")
 	t.Setenv("CLAUDE_CONFIG_DIR", "") // registers restore of the caller's value
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
-	got := claudeKeychainServices("/Users/bsaladin")
-	want := []string{"Claude Code-credentials-30fd20d1", "Claude Code-credentials"}
+	got := claudeKeychainServices("/home/example")
+	want := []string{"Claude Code-credentials-3783d4ca", "Claude Code-credentials"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("services = %q, want %q", got, want)
 	}
@@ -131,9 +131,9 @@ func TestClaudeKeychainServicesWithoutConfigDirUsesHomeSuffix(t *testing.T) {
 
 func TestLoadCredentialsSuffixedItemWins(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", "/Users/bsaladin/.claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/example/.claude")
 	keychainItems(t, map[string][]byte{
-		"Claude Code-credentials-30fd20d1": oauthItem("suffixed-token", futureMs()),
+		"Claude Code-credentials-3783d4ca": oauthItem("suffixed-token", futureMs()),
 		"Claude Code-credentials":          oauthItem("plain-token", futureMs()),
 	})
 
@@ -147,12 +147,12 @@ func TestLoadCredentialsSuffixedItemWins(t *testing.T) {
 }
 
 func TestLoadCredentialsEnvLessUsesHomeSuffix(t *testing.T) {
-	t.Setenv("HOME", "/Users/example")
+	t.Setenv("HOME", "/home/other")
 	t.Setenv("CLAUDE_CONFIG_DIR", "") // registers restore of the caller's value
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	keychainItems(t, map[string][]byte{
-		"Claude Code-credentials-402b469b": oauthItem("home-suffixed-token", futureMs()),
-		"Claude Code-credentials-30fd20d1": oauthItem("other-config-token", futureMs()),
+		"Claude Code-credentials-e4a946de": oauthItem("home-suffixed-token", futureMs()),
+		"Claude Code-credentials-3783d4ca": oauthItem("other-config-token", futureMs()),
 	})
 
 	o, err := loadCredentials(context.Background())
@@ -166,9 +166,9 @@ func TestLoadCredentialsEnvLessUsesHomeSuffix(t *testing.T) {
 
 func TestLoadCredentialsExpiredSuffixedFallsBackToValidPlain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", "/Users/bsaladin/.claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/example/.claude")
 	keychainItems(t, map[string][]byte{
-		"Claude Code-credentials-30fd20d1": oauthItem("old-suffixed", pastMs()),
+		"Claude Code-credentials-3783d4ca": oauthItem("old-suffixed", pastMs()),
 		"Claude Code-credentials":          oauthItem("plain-token", futureMs()),
 	})
 
@@ -183,9 +183,9 @@ func TestLoadCredentialsExpiredSuffixedFallsBackToValidPlain(t *testing.T) {
 
 func TestLoadCredentialsAllExpiredIsStale(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", "/Users/bsaladin/.claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/example/.claude")
 	keychainItems(t, map[string][]byte{
-		"Claude Code-credentials-30fd20d1": oauthItem("old-suffixed", pastMs()),
+		"Claude Code-credentials-3783d4ca": oauthItem("old-suffixed", pastMs()),
 		"Claude Code-credentials":          oauthItem("old-plain", pastMs()),
 	})
 	refuseNetwork(t)
@@ -198,9 +198,9 @@ func TestLoadCredentialsAllExpiredIsStale(t *testing.T) {
 
 func TestLoadCredentialsSkipsUnparseableSuffixedItem(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", "/Users/bsaladin/.claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/example/.claude")
 	keychainItems(t, map[string][]byte{
-		"Claude Code-credentials-30fd20d1": []byte(`{"claudeAiOauth":{"accessToken":""}}`),
+		"Claude Code-credentials-3783d4ca": []byte(`{"claudeAiOauth":{"accessToken":""}}`),
 		"Claude Code-credentials":          oauthItem("plain-token", futureMs()),
 	})
 
