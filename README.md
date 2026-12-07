@@ -123,7 +123,7 @@ machine and queries the same usage endpoint that CLI uses.
 
 | Command | Credentials | Endpoint |
 | --- | --- | --- |
-| `claude` | `~/.claude/.credentials.json`, or macOS Keychain (OAuth) | `api.anthropic.com/api/oauth/usage` |
+| `claude` | `~/.claude/.credentials.json`, or macOS Keychain `Claude Code-credentials-<suffix>` (OAuth) | `api.anthropic.com/api/oauth/usage` |
 | `codex`  | `~/.codex/auth.json` (ChatGPT OAuth), or `codex app-server` when the login is in the Keychain (hardened codex). Never the Keychain directly. | `chatgpt.com/backend-api/wham/usage` |
 | `kimi`   | `~/.kimi-code` / `~/.kimi` OAuth, or `$KIMI_API_KEY` | `api.kimi.com/coding/v1/usages` |
 | `grok`   | `~/.grok/auth.json` (xAI OIDC) | `cli-chat-proxy.grok.com/v1/billing?format=credits` |
@@ -143,12 +143,18 @@ run (for example `run codex`). The tool that owns the login refreshes it.
 
 Claude Code stores its OAuth credential in `~/.claude/.credentials.json` or,
 on macOS, the Keychain. Aiquokka prefers the credentials file when it contains
-an OAuth access token. Otherwise it reads the `Claude Code-credentials`
-item through the macOS `security` tool (the same helper Claude Code uses to
+an OAuth access token. Otherwise it reads the Keychain item
+through the macOS `security` tool (the same helper Claude Code uses to
 write it), which avoids a Keychain permission dialog for the aiquokka binary.
+Claude Code suffixes that item with the first 8 hex digits of the SHA-256 of
+its config directory, so the login lives in `Claude Code-credentials-<suffix>`.
+Aiquokka tries, in order: the item for `$CLAUDE_CONFIG_DIR` when set, the item
+for `~/.claude` (what a launchd job sees, since it has no `CLAUDE_CONFIG_DIR`),
+and the plain `Claude Code-credentials` item. It uses the first one that holds
+an unexpired token.
 Over SSH, unlock the login Keychain first with `security unlock-keychain`.
 If a permission dialog still cannot be confirmed remotely, aiquokka times
-out the Keychain read instead of hanging. aiquokka only reads this item. When
+out the Keychain read instead of hanging. aiquokka only reads these items. When
 the token has expired it reports `stale, run claude` and does not refresh it.
 If several matching items exist, it prefers the current user's. This storage
 format is an implementation detail of Claude Code and may change without notice.

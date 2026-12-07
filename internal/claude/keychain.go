@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+// claudeCredentialsService is the Keychain service of Claude Code's login. Claude
+// Code may append a config-dir suffix; see claudeKeychainServices.
 const claudeCredentialsService = "Claude Code-credentials"
 
 // errKeychainTimeout is returned when /usr/bin/security blocks, almost always

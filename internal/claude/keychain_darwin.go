@@ -22,11 +22,11 @@ const securityReadTimeout = 3 * time.Second
 // permission dialog that Security.framework shows for the aiquokka binary.
 // Calls are time-bounded so a dialog over SSH cannot hang the process.
 // aiquokka only reads this item: it never writes Claude Code's credentials.
-func loadKeychainCredentials(ctx context.Context) ([]byte, error) {
+func loadKeychainCredentials(ctx context.Context, service string) ([]byte, error) {
 	account := keychainAccount()
-	data, err := securityFindPassword(ctx, claudeCredentialsService, account)
+	data, err := securityFindPassword(ctx, service, account)
 	if err != nil && account != "" && !errors.Is(err, errKeychainTimeout) && !errors.Is(err, context.Canceled) {
-		data, err = securityFindPassword(ctx, claudeCredentialsService, "")
+		data, err = securityFindPassword(ctx, service, "")
 	}
 	if err != nil {
 		return nil, err
