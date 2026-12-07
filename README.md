@@ -143,8 +143,8 @@ run (for example `run codex`). The tool that owns the login refreshes it.
 
 Claude Code stores its OAuth credential in `~/.claude/.credentials.json` or,
 on macOS, the Keychain. Aiquokka prefers the credentials file when it contains
-an OAuth access token. Otherwise it reads the `Claude Code-credentials`
-item through the macOS `security` tool (the same helper Claude Code uses to
+an OAuth access token. Otherwise it reads the Keychain item
+through the macOS `security` tool (the same helper Claude Code uses to
 write it), which avoids a Keychain permission dialog for the aiquokka binary.
 Claude Code suffixes that item with the first 8 hex digits of the SHA-256 of
 its config directory, so the login lives in `Claude Code-credentials-<suffix>`.
@@ -154,7 +154,7 @@ and the plain `Claude Code-credentials` item. It uses the first one that holds
 an unexpired token.
 Over SSH, unlock the login Keychain first with `security unlock-keychain`.
 If a permission dialog still cannot be confirmed remotely, aiquokka times
-out the Keychain read instead of hanging. aiquokka only reads this item. When
+out the Keychain read instead of hanging. aiquokka only reads these items. When
 the token has expired it reports `stale, run claude` and does not refresh it.
 If several matching items exist, it prefers the current user's. This storage
 format is an implementation detail of Claude Code and may change without notice.
