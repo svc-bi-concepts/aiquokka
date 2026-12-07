@@ -68,7 +68,7 @@ func TestFetchExpiredKeychainTokenIsStale(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	original := readKeychainCredentials
 	t.Cleanup(func() { readKeychainCredentials = original })
-	readKeychainCredentials = func(context.Context) ([]byte, error) {
+	readKeychainCredentials = func(context.Context, string) ([]byte, error) {
 		return []byte(`{"accessToken":"old","refreshToken":"single-use","expiresAt":1}`), nil
 	}
 	refuseNetwork(t)
