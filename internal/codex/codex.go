@@ -49,7 +49,7 @@ type usageResponse struct {
 // Fetch reads local Codex credentials and returns the current usage windows.
 // A rejected ChatGPT access token is reported as stale.
 func Fetch(ctx context.Context) (*usage.Report, error) {
-	resp, err := fetchUsage(ctx)
+	resp, account, err := fetchUsage(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -57,10 +57,15 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 	// The window that is "primary" vs "secondary" depends on the plan (a Plus
 	// plan reports only the weekly window as primary), so label each by its
 	// actual duration rather than by position.
-	report := &usage.Report{Provider: "Codex", Plan: resp.PlanType}
+	report := &usage.Report{Provider: "Codex", Plan: resp.PlanType, Account: account}
 	now := time.Now()
-	for _, w := range []*window{resp.RateLimit.Primary, resp.RateLimit.Secondary} {
+	for i, w := range []*window{resp.RateLimit.Primary, resp.RateLimit.Secondary} {
 		if win := toWindow(w, now); win != nil {
+			// The ID follows the length for the same reason as the label; the
+			// position names a window only when the length is not reported.
+			if win.ID = usage.LengthID(win.Duration); win.ID == "" {
+				win.ID = []string{"primary", "secondary"}[i]
+			}
 			report.Windows = append(report.Windows, *win)
 		}
 	}
@@ -68,24 +73,29 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 	return report, nil
 }
 
-// fetchUsage reads the usage from auth.json. Without one, the login is in
-// codex itself (hardened, see appserver.go), so codex is asked; if it cannot
-// answer either, the login is missing.
-func fetchUsage(ctx context.Context) (*usageResponse, error) {
+// fetchUsage reads the usage from auth.json, with the account it names. Without
+// one, the login is in codex itself (hardened, see appserver.go), so codex is
+// asked and no account is named; if it cannot answer either, the login is
+// missing.
+func fetchUsage(ctx context.Context) (*usageResponse, *usage.Account, error) {
 	auth, err := loadAuth()
 	if errors.Is(err, errNoAuthFile) {
 		resp, aerr := appServerUsage(ctx)
 		if aerr != nil {
 			// authPath cannot fail here: loadAuth just resolved the same path.
 			path, _ := authPath()
-			return nil, usage.NotConfigured("no Codex credentials at %s, and codex app-server did not answer — run `codex login`", path)
+			return nil, nil, usage.NotConfigured("no Codex credentials at %s, and codex app-server did not answer — run `codex login`", path)
 		}
-		return resp, nil
+		return resp, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return getUsage(ctx, auth)
+	resp, err := getUsage(ctx, auth)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resp, auth.account(), nil
 }
 
 // getUsage performs the authed GET. A 401 is reported as stale rather than

@@ -14,6 +14,7 @@ import (
 func TestLoadCredentialsPrefersFileOverKeychain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +41,7 @@ func TestLoadCredentialsPrefersFileOverKeychain(t *testing.T) {
 func TestLoadCredentialsFallsBackToKeychainWhenFileHasNoToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +66,7 @@ func TestLoadCredentialsFallsBackToKeychainWhenFileHasNoToken(t *testing.T) {
 
 func TestLoadCredentialsFallsBackToKeychain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
 	original := readKeychainCredentials
 	t.Cleanup(func() { readKeychainCredentials = original })
@@ -210,5 +213,84 @@ func TestLoadCredentialsSkipsUnparseableSuffixedItem(t *testing.T) {
 	}
 	if o.AccessToken != "plain-token" {
 		t.Fatalf("AccessToken = %q, want plain-token", o.AccessToken)
+	}
+}
+
+func TestLoadCredentialsPrefersLiveKeychainOverExpiredFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"claudeAiOauth":{"accessToken":"file-token","refreshToken":"file-refresh","expiresAt":1}}`)
+	if err := os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keychainItems(t, map[string][]byte{
+		"Claude Code-credentials": oauthItem("keychain-token", futureMs()),
+	})
+
+	o, err := loadCredentials(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.AccessToken != "keychain-token" {
+		t.Fatalf("AccessToken = %q, want keychain-token", o.AccessToken)
+	}
+}
+
+// When the file is expired and the Keychain cannot supply a live credential
+// (expired, unparseable, or unavailable), the file keeps its place so the
+// caller reports it as stale, except on context cancellation.
+func TestLoadCredentialsExpiredFileFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"claudeAiOauth":{"accessToken":"file-token","refreshToken":"file-refresh","expiresAt":1}}`)
+	if err := os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		data    []byte
+		err     error
+		wantErr error
+	}{
+		{name: "expired keychain", data: oauthItem("keychain-token", pastMs())},
+		{name: "unparseable keychain", data: []byte(`not-json`)},
+		{name: "keychain locked or timed out", err: errKeychainTimeout},
+		{name: "keychain canceled", err: context.Canceled, wantErr: context.Canceled},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			original := readKeychainCredentials
+			t.Cleanup(func() { readKeychainCredentials = original })
+			readKeychainCredentials = func(context.Context, string) ([]byte, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return tc.data, nil
+			}
+
+			o, err := loadCredentials(context.Background())
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if o.AccessToken != "file-token" {
+				t.Fatalf("AccessToken = %q, want file-token", o.AccessToken)
+			}
+		})
 	}
 }

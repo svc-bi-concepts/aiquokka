@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/McKean/aiquokka/internal/httpx"
@@ -108,12 +109,27 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 		return nil, err
 	}
 
-	quota, quotaErr := getQuota(ctx, key) // non-fatal: bundles alone are useful
+	// The quota, bundles and cash calls do not depend on each other: ask for
+	// them at once, so a run waits for one round trip instead of three.
+	var quota *quotaData
+	var quotaErr error // non-fatal: bundles alone are useful
+	var cash *accountData
+	var cashErr error // non-fatal
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		quota, quotaErr = getQuota(ctx, key)
+	}()
+	go func() {
+		defer wg.Done()
+		cash, cashErr = getCash(ctx, jwt)
+	}()
 	bundles, err := getBundles(ctx, jwt)
+	wg.Wait()
 	if err != nil {
 		return nil, err
 	}
-	cash, cashErr := getCash(ctx, jwt) // non-fatal
 	if cashErr != nil {
 		cash = nil
 	}
@@ -306,7 +322,9 @@ func reportFromBundles(bundles []bundle) *usage.Report {
 		}
 		used := b.TokensMagnitude - b.AvailableBalance
 		report.Windows = append(report.Windows, usage.Window{
+			ID:    bundleID(b),
 			Label: bundleLabel(b, bundles),
+			Model: b.SuitableModel,
 			Used:  &used,
 			Limit: &b.TokensMagnitude,
 		})
@@ -323,6 +341,16 @@ func reportFromBundles(bundles []bundle) *usage.Report {
 		}
 	}
 	return report
+}
+
+// bundleID names a bundle by the model it is for, whether or not the label
+// shows it: the label carries the model only when several bundles are listed.
+// Two effective bundles for one model share an ID.
+func bundleID(b bundle) string {
+	if b.SuitableModel == "" {
+		return "bundle"
+	}
+	return "bundle/" + usage.Slug(b.SuitableModel)
 }
 
 // bundleLabel names a bundle window, adding the model when several bundles
@@ -342,6 +370,7 @@ func appendCash(report *usage.Report, cash *accountData) {
 	}
 	balance := cash.Balance
 	report.Windows = append(report.Windows, usage.Window{
+		ID:        "cash",
 		Label:     "Cash",
 		Remaining: &balance,
 		Currency:  currency(),

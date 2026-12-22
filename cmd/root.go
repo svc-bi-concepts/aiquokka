@@ -2,6 +2,7 @@
 package cmd
 
 import (
+	"runtime/debug"
 	"time"
 
 	"github.com/McKean/aiquokka/internal/antigravity"
@@ -12,6 +13,8 @@ import (
 	"github.com/McKean/aiquokka/internal/grok"
 	"github.com/McKean/aiquokka/internal/kimi"
 	"github.com/McKean/aiquokka/internal/kiro"
+	"github.com/McKean/aiquokka/internal/muse"
+	"github.com/McKean/aiquokka/internal/usage"
 	"github.com/McKean/aiquokka/internal/zai"
 	"github.com/spf13/cobra"
 )
@@ -27,6 +30,7 @@ var allProviders = []provider{
 	{name: "Kiro", fetch: kiro.Fetch},
 	{name: "Antigravity", fetch: antigravity.Fetch},
 	{name: "Z.ai", fetch: zai.Fetch},
+	{name: "Muse", fetch: muse.Fetch},
 }
 
 // Global output-format flags: emit raw structured output instead of the
@@ -37,13 +41,35 @@ var (
 	watch   bool
 )
 
+// noRefresh forbids renewing an expired token or writing a stored login.
+var noRefresh bool
+
 // watchInterval is how long --watch waits between refreshes.
 const watchInterval = 60 * time.Second
 
+// version is the released version, stamped at build time by the release
+// workflow with -ldflags "-X github.com/McKean/aiquokka/cmd.version=$VERSION".
+// A plain go build leaves it "dev".
+var version = "dev"
+
+// versionString is what --version prints: the stamped version, or the
+// module version from the build info when the binary was installed from
+// a tagged module (go install ...@latest) without the ldflag.
+func versionString() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
+}
+
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "aiquokka",
-		Short: "Check AI coding-assistant usage limits",
+		Use:     "aiquokka",
+		Version: versionString(),
+		Short:   "Check AI coding-assistant usage limits",
 		Long: `aiquokka reports the usage limits of your AI coding subscriptions.
 
   aiquokka          all providers at once
@@ -56,6 +82,7 @@ func newRootCmd() *cobra.Command {
   aiquokka kiro     Kiro CLI monthly credits and overage status
   aiquokka agy      daily antigravity limits
   aiquokka zai      Z.ai GLM Coding Plan windows, bundles and cash balance
+  aiquokka muse     Muse 5-hour and weekly limits
 
   --watch           refresh every 60s; press r to refresh now, q/Ctrl+C to stop`,
 		Args:          cobra.NoArgs,
@@ -69,6 +96,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().BoolVar(&yamlOut, "yaml", false, "emit raw YAML instead of rendered output")
 	root.PersistentFlags().BoolVar(&yamlOut, "yml", false, "alias for --yaml")
 	root.PersistentFlags().BoolVarP(&watch, "watch", "w", false, "refresh every 60s (r refresh, q close)")
+	root.PersistentFlags().BoolVar(&noRefresh, "no-refresh", false, "accepted for scripts: aiquokka never renews an expired token or writes a stored login")
 	root.MarkFlagsMutuallyExclusive("json", "yaml")
 	root.MarkFlagsMutuallyExclusive("json", "yml")
 
@@ -81,10 +109,31 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newKiroCmd())
 	root.AddCommand(newAntigravityCmd())
 	root.AddCommand(newZaiCmd())
+	root.AddCommand(newMuseCmd())
+	root.AddCommand(newTrayCmd())
 	return root
 }
 
 // Execute runs the root command.
 func Execute() error {
 	return newRootCmd().Execute()
+}
+
+// Exit statuses. A script tells "this provider has no login here" (nothing to
+// report, and retrying will not help) from a failure that may pass. 2 is left
+// free: shells and many tools use it for a wrong command line.
+const (
+	ExitFailure     = 1
+	ExitNotLoggedIn = 3
+)
+
+// ExitCode maps the error Execute returned to the process's exit status.
+func ExitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case usage.IsNotConfigured(err):
+		return ExitNotLoggedIn
+	}
+	return ExitFailure
 }

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,9 +23,11 @@ var (
 	planPattern     = regexp.MustCompile(`(?im)^Estimated Usage\s*\|[^\n]*\|\s*(.+?)\s*$`)
 	fallbackPlan    = regexp.MustCompile(`(?im)\bPlan:\s*([^|\n]+)`)
 	creditsPattern  = regexp.MustCompile(`(?im)^Credits\s*\(\s*([0-9]+(?:\.[0-9]+)?)\s+of\s+([0-9]+(?:\.[0-9]+)?)\s+([^)]*?)\s*\)`)
-	resetPattern    = regexp.MustCompile(`(?i)\bresets on\s+(\d{1,2})/(\d{1,2})\b`)
+	resetPattern    = regexp.MustCompile(`(?i)\bresets on\s+(?:\d{4}-)?(\d{1,2})[/-](\d{1,2})\b`)
 	overagesPattern = regexp.MustCompile(`(?im)^Overages:\s*([^\n]+)`)
 )
+
+const commandWaitDelay = 2 * time.Second
 
 // Fetch asks the installed Kiro CLI for the same billing and credits view its
 // interactive /usage command displays. Kiro CLI remains responsible for its
@@ -34,7 +38,17 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 		return nil, usage.NotConfigured("kiro-cli not found — install and log in to Kiro CLI first")
 	}
 
-	out, err := exec.CommandContext(ctx, path, "chat", "--no-interactive", "/usage").CombinedOutput()
+	// Verify there is an active login before invoking `chat`, which otherwise
+	// falls back to an interactive browser login prompt when logged out. Skip
+	// the check when KIRO_API_KEY is set, since headless API-key auth has no
+	// CLI login session.
+	if os.Getenv("KIRO_API_KEY") == "" {
+		if err := checkLoggedIn(ctx, path); err != nil {
+			return nil, err
+		}
+	}
+
+	out, err := runKiro(ctx, path, "chat", "--no-interactive", "/usage")
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("Kiro usage request timed out")
@@ -60,6 +74,66 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 	return report, nil
 }
 
+func checkLoggedIn(ctx context.Context, path string) error {
+	out, err := runKiro(ctx, path, "whoami")
+	text := strings.TrimSpace(stripANSI(string(out)))
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("Kiro usage request timed out")
+		}
+		if isLoginMessage(text) {
+			return usage.NotConfigured("Kiro CLI is not logged in — run `kiro-cli login`")
+		}
+		if text == "" {
+			return fmt.Errorf("checking Kiro login status: %w", err)
+		}
+		return fmt.Errorf("checking Kiro login status: %w: %s", err, lastLines(text, 3))
+	}
+	if isLoginMessage(text) {
+		return usage.NotConfigured("Kiro CLI is not logged in — run `kiro-cli login`")
+	}
+	return nil
+}
+
+func runKiro(ctx context.Context, path string, args ...string) ([]byte, error) {
+	out, err := runCommand(ctx, path, args...)
+	if err != nil && strings.Contains(string(out), "failed to launch") {
+		// kiro-cli execs kiro-cli-chat from a fixed location that some installs
+		// (e.g. Homebrew's app bundle) never populate; run its sibling directly.
+		if chat, ok := chatBinary(path); ok {
+			out, err = runCommand(ctx, chat, args...)
+		}
+	}
+	return out, err
+}
+
+func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	// Disable Kiro CLI's browser-login fallback even if chat encounters an
+	// expired or revoked session: Q_FAKE_IS_REMOTE=1 suppresses browser opens,
+	// BROWSER=false blocks generic openers, and killProcessTree detaches the
+	// controlling terminal on Unix so interactive login prompts fail instead
+	// of waiting on /dev/tty.
+	cmd.Env = append(os.Environ(), "Q_FAKE_IS_REMOTE=1", "BROWSER=false")
+	killProcessTree(cmd)
+	cmd.WaitDelay = commandWaitDelay
+	return cmd.CombinedOutput()
+}
+
+// chatBinary returns the kiro-cli-chat executable that ships next to the real
+// (symlink-resolved) kiro-cli binary.
+func chatBinary(cli string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(cli)
+	if err != nil {
+		return "", false
+	}
+	chat := filepath.Join(filepath.Dir(resolved), "kiro-cli-chat")
+	if info, err := os.Stat(chat); err != nil || info.IsDir() {
+		return "", false
+	}
+	return chat, true
+}
+
 func parseUsage(raw string, now time.Time) (*usage.Report, error) {
 	text := normalizeOutput(raw)
 	report := &usage.Report{Provider: "Kiro"}
@@ -83,7 +157,7 @@ func parseUsage(raw string, now time.Time) (*usage.Report, error) {
 		return nil, fmt.Errorf("parsing Kiro credit limit %q", match[2])
 	}
 	percent := math.Min(100, math.Max(0, used/limit*100))
-	window := usage.Window{Label: "Credits", UsedPercent: &percent}
+	window := usage.Window{ID: "credits", Label: "Credits", UsedPercent: &percent}
 	if reset := resetPattern.FindStringSubmatch(text); len(reset) == 3 {
 		month, _ := strconv.Atoi(reset[1])
 		day, _ := strconv.Atoi(reset[2])
@@ -141,7 +215,10 @@ func isLoginMessage(text string) bool {
 	lower := strings.ToLower(text)
 	return strings.Contains(lower, "not logged in") ||
 		strings.Contains(lower, "please log in") ||
-		strings.Contains(lower, "kiro-cli login")
+		strings.Contains(lower, "kiro-cli login") ||
+		strings.Contains(lower, "let's get you signed in") ||
+		strings.Contains(lower, "continue to the browser") ||
+		strings.Contains(lower, "login is required")
 }
 
 func lastLines(text string, count int) string {

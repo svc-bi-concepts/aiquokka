@@ -35,6 +35,7 @@ func (r refusedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestFetchExpiredFileTokenIsStaleAndFileUntouched(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +67,7 @@ func TestFetchExpiredFileTokenIsStaleAndFileUntouched(t *testing.T) {
 // longer exists, so only the read seam is stubbed here).
 func TestFetchExpiredKeychainTokenIsStale(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	original := readKeychainCredentials
 	t.Cleanup(func() { readKeychainCredentials = original })
 	readKeychainCredentials = func(context.Context, string) ([]byte, error) {
