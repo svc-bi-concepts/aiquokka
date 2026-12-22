@@ -1,6 +1,6 @@
 // Package antigravity reads Google Antigravity usage directly from CloudCode's
-// HTTP API using the OAuth credentials stored by the `agy` CLI, refreshing
-// expired tokens automatically unless --no-refresh is set.
+// HTTP API using the OAuth credentials stored by the `agy` CLI. An expired
+// token is stale: it is never refreshed, and agy renews its own login.
 package antigravity
 
 import (

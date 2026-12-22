@@ -96,7 +96,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().BoolVar(&yamlOut, "yaml", false, "emit raw YAML instead of rendered output")
 	root.PersistentFlags().BoolVar(&yamlOut, "yml", false, "alias for --yaml")
 	root.PersistentFlags().BoolVarP(&watch, "watch", "w", false, "refresh every 60s (r refresh, q close)")
-	root.PersistentFlags().BoolVar(&noRefresh, "no-refresh", false, "never renew an expired token or write a stored login; report the provider as not known instead")
+	root.PersistentFlags().BoolVar(&noRefresh, "no-refresh", false, "accepted for scripts: aiquokka never renews an expired token or writes a stored login")
 	root.MarkFlagsMutuallyExclusive("json", "yaml")
 	root.MarkFlagsMutuallyExclusive("json", "yml")
 
