@@ -52,11 +52,23 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 		return nil, errStale
 	}
 
-	report := &usage.Report{Provider: "Grok"}
+	report := &usage.Report{Provider: "Grok", Account: usage.NewAccount(acc.UserID, acc.Email)}
+
+	// The tier and the usage window do not depend on each other: ask for both
+	// at once, so a run waits for one round trip instead of two.
+	var u *userResponse
+	var userErr error
+	userDone := make(chan struct{})
+	go func() {
+		defer close(userDone)
+		u, userErr = getUser(ctx, acc)
+	}()
+	bill, err := getBilling(ctx, acc)
+	<-userDone
 
 	// Subscription tier + Grok Code access (best-effort; don't fail the whole
 	// report if this call errors).
-	if u, err := getUser(ctx, acc); err == nil {
+	if userErr == nil {
 		report.Plan = u.SubscriptionTier
 		access := "no"
 		if u.HasGrokCodeAccess {
@@ -66,7 +78,6 @@ func Fetch(ctx context.Context) (*usage.Report, error) {
 	}
 
 	// The usage-limit window.
-	bill, err := getBilling(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +99,7 @@ func billingWindow(b *billingResponse) *usage.Window {
 	if b.Config.CreditUsagePercent != nil {
 		pct = *b.Config.CreditUsagePercent
 	}
-	w := usage.Window{Label: periodLabel(cp.Type), UsedPercent: &pct}
+	w := usage.Window{ID: periodID(cp.Type), Label: periodLabel(cp.Type), UsedPercent: &pct}
 	var start, end time.Time
 	if cp.End != "" {
 		if t, err := time.Parse(time.RFC3339, cp.End); err == nil {
@@ -105,6 +116,15 @@ func billingWindow(b *billingResponse) *usage.Window {
 		w.Duration = end.Sub(start)
 	}
 	return &w
+}
+
+// periodID turns USAGE_PERIOD_TYPE_WEEKLY into "weekly": the API's own period
+// type, which the label only restates.
+func periodID(t string) string {
+	if id := strings.ToLower(strings.TrimPrefix(strings.ToUpper(t), "USAGE_PERIOD_TYPE_")); id != "" {
+		return id
+	}
+	return "usage"
 }
 
 // periodLabel turns USAGE_PERIOD_TYPE_WEEKLY into "Weekly".
